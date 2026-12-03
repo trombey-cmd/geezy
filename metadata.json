@@ -1,0 +1,6 @@
+{
+  "name": "Mönchengladbach — Topographischer Kunst-Atlas",
+  "description": "Künstlerisch-kartographische 3D-Übersicht und Architektur-Monographie der Stadt Mönchengladbach mit D3.js-Topographie.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
