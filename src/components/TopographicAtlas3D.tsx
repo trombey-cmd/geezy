@@ -7,7 +7,13 @@ import {
   ExternalLink,
   Layers,
   MapPin,
+  Maximize2,
+  Minimize2,
   Minus,
+  Move,
+  Orbit,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   RotateCcw,
 } from 'lucide-react';
@@ -37,6 +43,7 @@ import {
 
 type LayerMode = 'all' | 'topography' | 'architecture' | 'nature';
 type MapBaseStyle = 'geoportal' | 'schwarzplan' | 'vektor';
+type DragMode = 'pan' | 'orbit';
 
 interface CameraState {
   easting: number;
@@ -53,10 +60,11 @@ interface TopographicAtlas3DProps {
   onSelectLandmark: (id: string) => void;
   onSelectDistrict: (id: string | null) => void;
   flyToRequest: { preset?: CameraPreset; landmark?: Landmark; district?: District; nonce: number } | null;
+  dossierOpen: boolean;
+  onToggleDossier: () => void;
+  dossierContent?: React.ReactNode;
 }
 
-const SVG_W = 960;
-const SVG_H = 640;
 const BASE_SCALE = 0.068;
 const CONTOUR_THRESHOLDS = [40, 44, 48, 52, 56, 60, 64, 68, 71];
 
@@ -84,6 +92,9 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
   onSelectLandmark,
   onSelectDistrict,
   flyToRequest,
+  dossierOpen,
+  onToggleDossier,
+  dossierContent,
 }) => {
   const initialPreset = CAMERA_PRESETS[0];
   const [camera, setCamera] = useState<CameraState>({
@@ -96,6 +107,9 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
   const [activePresetId, setActivePresetId] = useState<string>(initialPreset.id);
   const [layerMode, setLayerMode] = useState<LayerMode>('all');
   const [baseStyle, setBaseStyle] = useState<MapBaseStyle>('geoportal');
+  const [dragMode, setDragMode] = useState<DragMode>('pan');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 1280, h: 680 });
   const [hoveredLandmarkId, setHoveredLandmarkId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -107,6 +121,8 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
     loading: 0,
   });
 
+  const atlasRootRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const loadedLikaRef = useRef<Map<string, LikaDecodedTile>>(new Map());
   const loadedOsmRef = useRef<Map<string, OsmDecodedTile>>(new Map());
@@ -114,23 +130,122 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
 
   const dragRef = useRef<{
     active: boolean;
+    mode: DragMode;
     startX: number;
     startY: number;
+    startEasting: number;
+    startNorthing: number;
     startHeading: number;
     startPitch: number;
     moved: boolean;
   }>({
     active: false,
+    mode: 'pan',
     startX: 0,
     startY: 0,
-    startHeading: 0,
-    startPitch: 0,
+    startEasting: initialPreset.easting,
+    startNorthing: initialPreset.northing,
+    startHeading: initialPreset.headingDeg,
+    startPitch: initialPreset.pitchDeg,
     moved: false,
   });
 
   const animFrameRef = useRef<number | null>(null);
   const cameraRef = useRef<CameraState>(camera);
   cameraRef.current = camera;
+
+  // Measure actual viewport container so canvas & SVG stay sharp in normal & fullscreen modes
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(320, Math.round(rect.width));
+      const h = Math.max(300, Math.round(rect.height));
+      setViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isFullscreen]);
+
+  // Native Fullscreen API sync + Escape key support for fallback fullscreen
+  useEffect(() => {
+    const onFsChange = () => {
+      const fsEl = document.fullscreenElement;
+      if (!fsEl && atlasRootRef.current) {
+        // Only clear if we were in native fullscreen; handled cleanly on exit button / Escape
+        setIsFullscreen((prev) => (prev ? false : prev));
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsFullscreen(false);
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  // Lock body scroll in pseudo-fullscreen overlay
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isFullscreen]);
+
+  // Direct wheel zoom when operating inside Fullscreen (or Ctrl+Wheel in normal view)
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!isFullscreen && !e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.1 : 0.9;
+      setActivePresetId('custom');
+      setCamera((prev) => ({
+        ...prev,
+        zoom: Math.max(0.65, Math.min(2.8, prev.zoom * factor)),
+      }));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [isFullscreen]);
+
+  const toggleFullscreen = async () => {
+    if (isFullscreen) {
+      setIsFullscreen(false);
+      if (document.fullscreenElement) {
+        try {
+          await document.exitFullscreen();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    setIsFullscreen(true);
+    const root = atlasRootRef.current;
+    if (root && root.requestFullscreen) {
+      try {
+        await root.requestFullscreen();
+      } catch {
+        // Iframe sandbox fallback uses fixed inset-0 z-50 cleanly
+      }
+    }
+  };
 
   // Fetch official Mönchengladbach municipal boundary (AGS 05116000) once
   useEffect(() => {
@@ -223,6 +338,13 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
     }
   }, [flyToRequest]);
 
+  const viewW = viewportSize.w;
+  const viewH = viewportSize.h;
+  const effectiveScale = useMemo(
+    () => BASE_SCALE * (Math.min(viewW, viewH * 1.5) / 960),
+    [viewW, viewH]
+  );
+
   // 3D Oblique Perspective Projection Function (ETRS89 UTM 32N -> SVG/Canvas Viewport)
   const project = useMemo(() => {
     const headingRad = (camera.headingDeg * Math.PI) / 180;
@@ -250,37 +372,37 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
       const persp = cameraDist / Math.max(2400, depth);
 
       return {
-        x: SVG_W / 2 + sx * BASE_SCALE * camera.zoom * persp,
-        y: SVG_H * 0.52 + sy * BASE_SCALE * camera.zoom * persp,
+        x: viewW / 2 + sx * effectiveScale * camera.zoom * persp,
+        y: viewH * 0.52 + sy * effectiveScale * camera.zoom * persp,
         persp,
         depth: ry * sinP - zOffset * cosP,
       };
     };
-  }, [camera]);
+  }, [camera, viewW, viewH, effectiveScale]);
 
   // Compute visible D3 Vector Tiles via d3-tile matching current center & zoom
   const visibleTileSpecs = useMemo(() => {
     const [centerLon, centerLat] = utm32ToLngLat(camera.easting, camera.northing);
     const mercRadius =
-      6378137 * Math.cos((centerLat * Math.PI) / 180) * BASE_SCALE * camera.zoom;
+      6378137 * Math.cos((centerLat * Math.PI) / 180) * effectiveScale * camera.zoom;
 
     const merc = d3
       .geoMercator()
       .center([centerLon, centerLat])
       .scale(mercRadius)
-      .translate([SVG_W / 2, SVG_H / 2]);
+      .translate([viewW / 2, viewH / 2]);
 
     const worldScale = merc.scale() * 2 * Math.PI;
     const mercOrigin = merc([0, 0]) || [0, 0];
 
     // Expand extent slightly when pitched in 3D so peripheral ground tiles remain populated
-    const padX = camera.pitchDeg > 20 ? 180 : 60;
-    const padTop = camera.pitchDeg > 20 ? 220 : 60;
+    const padX = camera.pitchDeg > 20 ? 220 : 80;
+    const padTop = camera.pitchDeg > 20 ? 260 : 80;
 
     const tiler = d3Tile()
       .extent([
         [-padX, -padTop],
-        [SVG_W + padX, SVG_H + 120],
+        [viewW + padX, viewH + 140],
       ])
       .scale(worldScale)
       .translate(mercOrigin);
@@ -301,7 +423,7 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
       }
     }
     return specs;
-  }, [camera.easting, camera.northing, camera.zoom, camera.pitchDeg]);
+  }, [camera.easting, camera.northing, camera.zoom, camera.pitchDeg, viewW, viewH, effectiveScale]);
 
   // Fetch Geobasis NRW LIKA + VersaTiles OSM Vector Tiles asynchronously
   useEffect(() => {
@@ -358,8 +480,8 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
     if (!ctx) return;
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const targetW = SVG_W * dpr;
-    const targetH = SVG_H * dpr;
+    const targetW = viewW * dpr;
+    const targetH = viewH * dpr;
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -370,18 +492,18 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
 
     // Archival warm paper backdrop
     const bgGrad = ctx.createRadialGradient(
-      SVG_W * 0.5,
-      SVG_H * 0.48,
+      viewW * 0.5,
+      viewH * 0.48,
       40,
-      SVG_W * 0.5,
-      SVG_H * 0.48,
-      SVG_W * 0.65
+      viewW * 0.5,
+      viewH * 0.48,
+      Math.max(viewW, viewH) * 0.65
     );
     bgGrad.addColorStop(0, '#FBF9F5');
     bgGrad.addColorStop(0.75, '#F5F0E6');
     bgGrad.addColorStop(1, '#ECE4D5');
     ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, SVG_W, SVG_H);
+    ctx.fillRect(0, 0, viewW, viewH);
 
     // Custom D3 GeoTransform projecting WGS84 GeoJSON into 3D Oblique Perspective
     const geoTransform = d3.geoTransform({
@@ -593,7 +715,7 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
           drawnLabels.add(lbl.name);
           const [e, n] = fastLngLatToUtm32(lbl.coordinates[0], lbl.coordinates[1]);
           const p = project(e, n, 49);
-          if (p.x < 40 || p.x > SVG_W - 40 || p.y < 30 || p.y > SVG_H - 30) continue;
+          if (p.x < 40 || p.x > viewW - 40 || p.y < 30 || p.y > viewH - 30) continue;
           ctx.lineWidth = 2.5;
           ctx.strokeStyle = 'rgba(251, 249, 245, 0.9)';
           ctx.strokeText(lbl.name, p.x, p.y);
@@ -606,6 +728,8 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
     ctx.restore();
   }, [
     project,
+    viewW,
+    viewH,
     visibleTileSpecs,
     tileRevision,
     baseStyle,
@@ -957,10 +1081,15 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
       cancelAnimationFrame(animFrameRef.current);
       animFrameRef.current = null;
     }
+    const mode: DragMode =
+      e.button === 2 || e.shiftKey ? 'orbit' : dragMode;
     dragRef.current = {
       active: true,
+      mode,
       startX: e.clientX,
       startY: e.clientY,
+      startEasting: camera.easting,
+      startNorthing: camera.northing,
       startHeading: camera.headingDeg,
       startPitch: camera.pitchDeg,
       moved: false,
@@ -977,11 +1106,29 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
       dragRef.current.moved = true;
       setActivePresetId('custom');
     }
-    setCamera((prev) => ({
-      ...prev,
-      headingDeg: dragRef.current.startHeading + dx * 0.28,
-      pitchDeg: Math.max(0, Math.min(72, dragRef.current.startPitch + dy * 0.25)),
-    }));
+
+    if (dragRef.current.mode === 'orbit') {
+      setCamera((prev) => ({
+        ...prev,
+        headingDeg: dragRef.current.startHeading + dx * 0.28,
+        pitchDeg: Math.max(0, Math.min(72, dragRef.current.startPitch + dy * 0.25)),
+      }));
+    } else {
+      const headingRad = (dragRef.current.startHeading * Math.PI) / 180;
+      const cosH = Math.cos(headingRad);
+      const sinH = Math.sin(headingRad);
+      const cosP = Math.max(0.32, Math.cos((dragRef.current.startPitch * Math.PI) / 180));
+      const dRx = -dx / (effectiveScale * cameraRef.current.zoom);
+      const dRy = dy / (cosP * effectiveScale * cameraRef.current.zoom);
+      const dE = dRx * cosH + dRy * sinH;
+      const dN = -dRx * sinH + dRy * cosH;
+
+      setCamera((prev) => ({
+        ...prev,
+        easting: Math.max(311000, Math.min(329000, dragRef.current.startEasting + dE)),
+        northing: Math.max(5665000, Math.min(5680000, dragRef.current.startNorthing + dN)),
+      }));
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -997,15 +1144,27 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
 
   const handleZoom = (factor: number) => {
     animateCameraTo({
-      zoom: Math.max(0.65, Math.min(2.4, camera.zoom * factor)),
+      zoom: Math.max(0.65, Math.min(2.8, camera.zoom * factor)),
     });
   };
 
+  const activeLandmark = LANDMARKS.find((l) => l.id === selectedLandmarkId) ?? LANDMARKS[0];
+  const activeDistrict = selectedDistrictId
+    ? DISTRICTS.find((d) => d.id === selectedDistrictId)
+    : undefined;
+
   return (
-    <div className="bg-[#F5F1E8] border border-stone-300/80 rounded-lg overflow-hidden">
+    <div
+      ref={atlasRootRef}
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-50 flex flex-col bg-[#F5F1E8] w-screen h-screen overflow-hidden'
+          : 'flex flex-col bg-[#F5F1E8] border border-stone-300/80 rounded-lg overflow-hidden shadow-xs'
+      }
+    >
       {/* Workspace Control Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 border-b border-stone-300/80 bg-[#FBF9F5]">
-        {/* Map Base Style Selector (Geoportal NRW / Schwarzplan / Vektor-Atlas) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-stone-300/80 bg-[#FBF9F5] shrink-0">
+        {/* Map Base Style Selector */}
         <div className="flex items-center gap-1 p-1 bg-stone-200/60 rounded-md overflow-x-auto">
           {(
             [
@@ -1054,37 +1213,67 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
           ))}
         </div>
 
-        {/* Camera Presets + Zoom */}
-        <div className="flex items-center gap-2 overflow-x-auto">
+        {/* Camera Presets */}
+        <div className="flex items-center gap-1 p-1 bg-stone-200/60 rounded-md overflow-x-auto">
+          {CAMERA_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() =>
+                animateCameraTo(
+                  {
+                    easting: preset.easting,
+                    northing: preset.northing,
+                    headingDeg: preset.headingDeg,
+                    pitchDeg: preset.pitchDeg,
+                    zoom: preset.zoom,
+                  },
+                  preset.id
+                )
+              }
+              className={`px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activePresetId === preset.id
+                  ? 'bg-stone-900 text-[#FBF9F5]'
+                  : 'text-stone-700 hover:text-stone-950'
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Navigation Mode, Zoom, Dossier & Fullscreen Controls */}
+        <div className="flex items-center gap-2 ml-auto overflow-x-auto">
           <div className="flex items-center gap-1 p-1 bg-stone-200/60 rounded-md">
-            {CAMERA_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() =>
-                  animateCameraTo(
-                    {
-                      easting: preset.easting,
-                      northing: preset.northing,
-                      headingDeg: preset.headingDeg,
-                      pitchDeg: preset.pitchDeg,
-                      zoom: preset.zoom,
-                    },
-                    preset.id
-                  )
-                }
-                className={`px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activePresetId === preset.id
-                    ? 'bg-stone-900 text-[#FBF9F5]'
-                    : 'text-stone-700 hover:text-stone-950'
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setDragMode('pan')}
+              title="Karte mit der Maus verschieben (Umschalt+Ziehen dreht 3D)"
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                dragMode === 'pan'
+                  ? 'bg-[#FBF9F5] text-stone-900 shadow-xs'
+                  : 'text-stone-600 hover:text-stone-950'
+              }`}
+            >
+              <Move className="w-3.5 h-3.5" />
+              Schieben
+            </button>
+            <button
+              type="button"
+              onClick={() => setDragMode('orbit')}
+              title="3D-Ansicht neigen und drehen"
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                dragMode === 'orbit'
+                  ? 'bg-[#FBF9F5] text-stone-900 shadow-xs'
+                  : 'text-stone-600 hover:text-stone-950'
+              }`}
+            >
+              <Orbit className="w-3.5 h-3.5" />
+              3D-Kamera
+            </button>
           </div>
 
-          <div className="flex items-center border border-stone-300 rounded-md bg-[#FBF9F5]">
+          <div className="flex items-center border border-stone-300 rounded-md bg-[#FBF9F5] shrink-0">
             <button
               type="button"
               onClick={() => handleZoom(0.82)}
@@ -1122,20 +1311,68 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={onToggleDossier}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              dossierOpen
+                ? 'bg-stone-900 text-[#FBF9F5] border-stone-900'
+                : 'bg-[#FBF9F5] text-stone-800 border-stone-300 hover:bg-stone-100'
+            }`}
+          >
+            {dossierOpen ? (
+              <PanelRightClose className="w-3.5 h-3.5" />
+            ) : (
+              <PanelRightOpen className="w-3.5 h-3.5" />
+            )}
+            Dossier
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Vollbild beenden' : 'Karte im Vollbild öffnen'}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isFullscreen
+                ? 'bg-[#9A3412] text-[#FBF9F5] hover:bg-[#7C2D12]'
+                : 'bg-stone-900 text-[#FBF9F5] hover:bg-stone-800'
+            }`}
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                Vollbild beenden
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5" />
+                Vollbild
+              </>
+            )}
+          </button>
         </div>
       </div>
 
       {/* Main Hybrid D3 Vector-Tile Canvas + Interactive 3D SVG Viewport */}
-      <div className="relative select-none aspect-[3/2] w-full overflow-hidden">
+      <div
+        ref={viewportRef}
+        className={`relative select-none w-full overflow-hidden ${
+          isFullscreen
+            ? 'flex-1 min-h-0'
+            : 'h-[68vh] min-h-[520px] max-h-[820px]'
+        }`}
+      >
         <canvas
           ref={canvasRef}
           className="absolute inset-0 w-full h-full block pointer-events-none"
         />
 
         <svg
-          viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+          viewBox={`0 0 ${viewW} ${viewH}`}
+          onContextMenu={(e) => e.preventDefault()}
           className={`relative z-10 w-full h-full block touch-none ${
-            isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            isDragging ? 'cursor-grabbing' : dragMode === 'pan' ? 'cursor-grab' : 'cursor-move'
           }`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
@@ -1165,9 +1402,9 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
                   line.lx &&
                   line.ly &&
                   line.lx > 40 &&
-                  line.lx < SVG_W - 40 &&
+                  line.lx < viewW - 40 &&
                   line.ly > 20 &&
-                  line.ly < SVG_H - 16 && (
+                  line.ly < viewH - 16 && (
                     <text
                       x={line.lx}
                       y={line.ly + 12}
@@ -1333,13 +1570,13 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
           )}
 
           {/* Minimalist Cartographic Compass Rose */}
-          <g transform={`translate(${SVG_W - 56}, 54)`} className="pointer-events-none">
+          <g transform={`translate(${viewW - 48}, 48)`} className="pointer-events-none">
             <circle
               cx={0}
               cy={0}
               r={22}
               fill="#FBF9F5"
-              fillOpacity={0.86}
+              fillOpacity={0.88}
               stroke="rgba(28,25,23,0.18)"
               strokeWidth={0.8}
             />
@@ -1357,10 +1594,38 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
             </g>
           </g>
         </svg>
+
+        {/* Discreet Floating Selected Object Card (bottom-left over map) */}
+        <div className="absolute bottom-3 left-3 z-20 max-w-sm bg-[#FBF9F5]/92 backdrop-blur-md border border-stone-300/90 rounded-md px-3.5 py-2.5 shadow-sm flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[11px] text-stone-500 truncate">
+              {activeDistrict
+                ? `Stadtbezirk · ${activeDistrict.areaKm2.toFixed(1)} km²`
+                : `${activeLandmark.quarter} · ${activeLandmark.elevationM} m ü. NHN`}
+            </p>
+            <p className="text-sm font-serif font-semibold text-stone-900 truncate">
+              {activeDistrict ? activeDistrict.name : activeLandmark.name}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onToggleDossier}
+            className="px-3 py-1.5 text-xs font-medium bg-stone-900 text-[#FBF9F5] rounded hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {dossierOpen ? 'Dossier schließen' : 'Dossier öffnen'}
+          </button>
+        </div>
+
+        {/* Slide-Over Curatorial Dossier Drawer inside Map & Fullscreen */}
+        {dossierOpen && dossierContent && (
+          <div className="absolute top-3 right-3 bottom-3 w-[385px] max-w-[calc(100%-1.5rem)] z-30">
+            {dossierContent}
+          </div>
+        )}
       </div>
 
       {/* Bottom Cartographic Readout & Live Geodata Attribution */}
-      <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-2.5 border-t border-stone-300/80 bg-[#FBF9F5] text-xs text-stone-600">
+      <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-2 border-t border-stone-300/80 bg-[#FBF9F5] text-xs text-stone-600 shrink-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-[11px]">
           <span className="inline-flex items-center gap-1.5 text-stone-800 font-medium">
             <Compass className="w-3.5 h-3.5 text-[#9A3412]" />
@@ -1375,6 +1640,12 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
           <span aria-hidden="true">·</span>
           <span>
             MVT z{tileStats.z} ({tileStats.count} Kacheln)
+          </span>
+          <span aria-hidden="true" className="hidden md:inline">·</span>
+          <span className="hidden md:inline font-sans text-stone-500">
+            {isFullscreen
+              ? 'Mausrad: Zoom · Umschalt + Ziehen / Rechtsklick: 3D-Kamera · Esc: Beenden'
+              : 'Ziehen: Verschieben · Umschalt + Ziehen / Rechtsklick: 3D-Kamera'}
           </span>
         </div>
 
@@ -1395,7 +1666,7 @@ export const TopographicAtlas3D: React.FC<TopographicAtlas3DProps> = ({
       </div>
 
       {/* Quick Landmark Jump Bar */}
-      <div className="flex items-center gap-2 px-4 py-2.5 border-t border-stone-200 bg-[#F7F4EE] overflow-x-auto">
+      <div className="flex items-center gap-2 px-4 py-2 border-t border-stone-200 bg-[#F7F4EE] overflow-x-auto shrink-0">
         <span className="inline-flex items-center gap-1.5 text-xs text-stone-500 whitespace-nowrap shrink-0 mr-1">
           <Layers className="w-3.5 h-3.5" />
           Orientierungspunkte:

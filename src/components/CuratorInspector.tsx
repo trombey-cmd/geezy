@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowUpRight, MapPin } from 'lucide-react';
+import { ArrowUpRight, MapPin, X } from 'lucide-react';
 import { DISTRICTS, LANDMARKS, type District, type Landmark } from '../data/moenchengladbach';
 import type { Lod2Cluster } from '../services/nrwGeodataService';
 import { GeobasisPlate } from './GeobasisPlate';
@@ -12,6 +12,7 @@ interface CuratorInspectorProps {
   onSelectLandmark: (id: string) => void;
   onSelectDistrict: (id: string | null) => void;
   onFlyToLandmark: (lm: Landmark) => void;
+  onClose?: () => void;
 }
 
 export const CuratorInspector: React.FC<CuratorInspectorProps> = ({
@@ -22,6 +23,7 @@ export const CuratorInspector: React.FC<CuratorInspectorProps> = ({
   onSelectLandmark,
   onSelectDistrict,
   onFlyToLandmark,
+  onClose,
 }) => {
   const landmark = LANDMARKS.find((l) => l.id === selectedLandmarkId) ?? LANDMARKS[0];
   const district: District | undefined = selectedDistrictId
@@ -31,27 +33,39 @@ export const CuratorInspector: React.FC<CuratorInspectorProps> = ({
   if (district) {
     const districtLandmarks = LANDMARKS.filter((l) => l.districtId === district.id);
     return (
-      <aside className="flex flex-col justify-between bg-[#F7F4EE] border border-stone-300/80 rounded-lg p-6 lg:h-full">
+      <aside className="flex flex-col justify-between bg-[#F7F4EE]/95 backdrop-blur-md border border-stone-300/90 rounded-lg p-5 h-full overflow-y-auto shadow-lg">
         <div>
-          <div className="flex items-center justify-between gap-4 pb-3 border-b border-stone-300/70">
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-stone-300/70">
             <span className="text-xs uppercase tracking-widest text-stone-500 font-medium">
               Stadtbezirk-Dossier
             </span>
-            <button
-              type="button"
-              onClick={() => onSelectDistrict(null)}
-              className="text-xs font-medium text-[#9A3412] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Zur Bauwerksansicht
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onSelectDistrict(null)}
+                className="text-xs font-medium text-[#9A3412] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Zur Bauwerksansicht
+              </button>
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Dossier schließen"
+                  className="p-1 text-stone-500 hover:text-stone-900 rounded hover:bg-stone-200/70 transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
 
-          <h2 className="mt-4 text-3xl font-serif font-medium text-stone-900 leading-tight">
+          <h2 className="mt-4 text-2xl sm:text-3xl font-serif font-medium text-stone-900 leading-tight">
             {district.name}
           </h2>
           <p className="mt-1.5 text-sm text-stone-600 font-medium">{district.character}</p>
 
-          <p className="mt-4 text-[15px] leading-relaxed text-stone-700">{district.description}</p>
+          <p className="mt-3 text-sm leading-relaxed text-stone-700">{district.description}</p>
 
           <dl className="mt-6 border-t border-stone-300/70 divide-y divide-stone-200 text-sm">
             <div className="py-2.5 flex items-baseline justify-between gap-4">
@@ -115,23 +129,35 @@ export const CuratorInspector: React.FC<CuratorInspectorProps> = ({
   const parentDistrict = DISTRICTS.find((d) => d.id === landmark.districtId);
 
   return (
-    <aside className="flex flex-col justify-between bg-[#F7F4EE] border border-stone-300/80 rounded-lg p-6 lg:h-full">
+    <aside className="flex flex-col justify-between bg-[#F7F4EE]/95 backdrop-blur-md border border-stone-300/90 rounded-lg p-5 h-full overflow-y-auto shadow-lg">
       <div>
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-stone-300/70 text-xs text-stone-500">
           <span className="truncate">
             {landmark.quarter} · {landmark.categoryLabel}
           </span>
-          <span className="font-mono tabular-nums shrink-0">{landmark.year}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="font-mono tabular-nums">{landmark.year}</span>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Dossier schließen"
+                className="p-1 text-stone-500 hover:text-stone-900 rounded hover:bg-stone-200/70 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
-        <h2 className="mt-4 text-3xl font-serif font-medium text-stone-900 leading-tight">
+        <h2 className="mt-3.5 text-2xl sm:text-3xl font-serif font-medium text-stone-900 leading-tight">
           {landmark.name}
         </h2>
-        <p className="mt-1.5 text-sm text-stone-600 italic font-serif text-[16px]">
+        <p className="mt-1 text-sm text-stone-600 italic font-serif text-[15px]">
           {landmark.subtitle}
         </p>
 
-        <figure className="mt-4">
+        <figure className="mt-3.5">
           <GeobasisPlate
             easting={landmark.easting}
             northing={landmark.northing}
@@ -140,13 +166,13 @@ export const CuratorInspector: React.FC<CuratorInspectorProps> = ({
             aspectClassName="aspect-[16/10]"
           />
           {landmark.imageCaption && (
-            <figcaption className="mt-2 text-xs font-serif italic text-stone-500">
+            <figcaption className="mt-1.5 text-xs font-serif italic text-stone-500">
               {landmark.figureNumber} — {landmark.imageCaption}
             </figcaption>
           )}
         </figure>
 
-        <p className="mt-4 text-[15px] leading-relaxed text-stone-700">{landmark.essay}</p>
+        <p className="mt-3.5 text-sm leading-relaxed text-stone-700">{landmark.essay}</p>
 
         {/* Accession & Live Geobasis NRW LoD2 Metadata Grid */}
         <dl className="mt-5 border-t border-stone-300/70 divide-y divide-stone-200 text-xs">

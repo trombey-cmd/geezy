@@ -26,6 +26,7 @@ import {
 export default function App() {
   const [selectedLandmarkId, setSelectedLandmarkId] = useState<string>(LANDMARKS[0].id);
   const [selectedDistrictId, setSelectedDistrictId] = useState<string | null>(null);
+  const [dossierOpen, setDossierOpen] = useState<boolean>(false);
   const [lod2Cluster, setLod2Cluster] = useState<Lod2Cluster | null>(null);
   const [lod2Loading, setLod2Loading] = useState<boolean>(false);
   const [flyToRequest, setFlyToRequest] = useState<{
@@ -80,7 +81,7 @@ export default function App() {
     <div className="min-h-screen bg-[#FBF9F5] text-stone-900">
       {/* Top Navigation Bar (Strict 3-Zone Contract) */}
       <header className="sticky top-0 z-30 bg-[#FBF9F5]/95 backdrop-blur-xs border-b border-stone-300/70">
-        <div className="max-w-[1320px] mx-auto px-6 py-4 flex items-center justify-between gap-8">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-8">
           <a
             href="#panorama"
             className="text-2xl font-serif font-semibold tracking-tight text-stone-900 whitespace-nowrap shrink-0"
@@ -130,40 +131,37 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-[1320px] mx-auto px-6">
-        {/* Section 01: Editorial Lead & Interactive D3.js 3D Topographic Atlas */}
-        <section id="panorama" ref={atlasSectionRef} className="pt-10 pb-14">
-          <div className="max-w-3xl mb-8">
-            <p className="text-xs uppercase tracking-widest text-stone-500 font-medium">
-              Topographischer Kunst-Atlas · Geoportal NRW & DZ NRW · ETRS89 / UTM 32N
-            </p>
-            <h1 className="mt-2.5 text-4xl sm:text-5xl font-serif font-medium text-stone-950 leading-[1.08]">
-              Eine künstlerisch-kartographische Übersicht von Mönchengladbach
-            </h1>
-            <p className="mt-3.5 text-base leading-relaxed text-stone-700 max-w-2xl">
-              Zwischen dem eiszeitlichen Rücken des Abteibergs und den Auen der Niers vereint diese
-              D3-Vector-Tile-Komposition amtliche Geobasis-NRW-Katasterdaten (LIKA), reale 3D-LoD2-Gebäudemodelle
-              des Digitalen Zwillings NRW und kuratierte Stadtbaugeschichte.
+      <main className="max-w-[1440px] mx-auto px-4 sm:px-6">
+        {/* Section 01: Dominant Interactive D3.js 3D Topographic Map Stage */}
+        <section id="panorama" ref={atlasSectionRef} className="pt-5 pb-12">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 mb-4">
+            <div>
+              <p className="text-xs uppercase tracking-widest text-stone-500 font-medium">
+                Topographischer Kunst-Atlas · Geoportal NRW & DZ NRW · ETRS89 / UTM 32N
+              </p>
+              <h1 className="mt-1 text-2xl sm:text-3xl lg:text-4xl font-serif font-medium text-stone-950 leading-tight">
+                Künstlerisch-kartographische Übersicht von Mönchengladbach
+              </h1>
+            </div>
+            <p className="text-xs sm:text-sm text-stone-600 max-w-md leading-relaxed">
+              Amtliche LIKA-Katasterdaten, reale 3D-LoD2-Gebäudemodelle und Reliefkonturen – im
+              Vollbild frei navigierbar.
             </p>
           </div>
 
-          {/* 2-Column Asymmetric Split: 3D D3 Canvas (8 cols) + Curator Inspector (4 cols) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            <div className="lg:col-span-8">
-              <TopographicAtlas3D
-                selectedLandmarkId={selectedLandmarkId}
-                selectedDistrictId={selectedDistrictId}
-                lod2Cluster={lod2Cluster}
-                onSelectLandmark={(id) => {
-                  setSelectedDistrictId(null);
-                  setSelectedLandmarkId(id);
-                }}
-                onSelectDistrict={(id) => setSelectedDistrictId(id)}
-                flyToRequest={flyToRequest}
-              />
-            </div>
-
-            <div className="lg:col-span-4">
+          <TopographicAtlas3D
+            selectedLandmarkId={selectedLandmarkId}
+            selectedDistrictId={selectedDistrictId}
+            lod2Cluster={lod2Cluster}
+            onSelectLandmark={(id) => {
+              setSelectedDistrictId(null);
+              setSelectedLandmarkId(id);
+            }}
+            onSelectDistrict={(id) => setSelectedDistrictId(id)}
+            flyToRequest={flyToRequest}
+            dossierOpen={dossierOpen}
+            onToggleDossier={() => setDossierOpen((o) => !o)}
+            dossierContent={
               <CuratorInspector
                 selectedLandmarkId={selectedLandmarkId}
                 selectedDistrictId={selectedDistrictId}
@@ -172,12 +170,13 @@ export default function App() {
                 onSelectLandmark={(id) => setSelectedLandmarkId(id)}
                 onSelectDistrict={(id) => setSelectedDistrictId(id)}
                 onFlyToLandmark={handleFocusLandmark}
+                onClose={() => setDossierOpen(false)}
               />
-            </div>
-          </div>
+            }
+          />
 
-          {/* 4-Column Structural KPI Strip below Hero Split */}
-          <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 border-t border-b border-stone-300/70 divide-y lg:divide-y-0 lg:divide-x divide-stone-300/70">
+          {/* 4-Column Structural KPI Strip below Hero Map */}
+          <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 border-t border-b border-stone-300/70 divide-y lg:divide-y-0 lg:divide-x divide-stone-300/70">
             <div className="py-4 lg:pr-6">
               <p className="text-xs text-stone-500">Stadtgebiet gesamt</p>
               <p className="mt-1 text-2xl font-serif font-medium tabular-nums text-stone-900">
@@ -225,7 +224,7 @@ export default function App() {
 
       {/* Quiet Editorial Monograph Footer */}
       <footer className="border-t border-stone-300/70 bg-[#F5F1E8] mt-8">
-        <div className="max-w-[1320px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-stone-600">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-stone-600">
           <div>
             <span className="font-serif text-base font-medium text-stone-900">
               Mönchengladbach — Topographischer Kunst-Atlas
